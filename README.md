@@ -2,8 +2,10 @@
 
 Lehká Python 3.12+ knihovna (bez externích závislostí) pro **asynchronní i synchronní TCP komunikaci** typu klient/server s binárním framingem (4B big-endian délka + UTF-8 JSON).
 
+> **Kompletní specifikace protokolu (v1):** Pokud tuto knihovnu integruješ do dalšího projektu nebo píšeš vlastního klienta (v Pythonu i jiném jazyce), podrobný popis drátového formátu, handshaku, datových struktur, RPC i chybových stavů najdeš v [`PROTOCOL.md`](PROTOCOL.md).
+
 ## Vlastnosti
-- **Bezpečný framing (`!I` + UTF-8 JSON):** žádné oddělovače typu `.N.` ani rozbíjení víceřádkových zpráv.
+- **Bezpečný framing (`!I` + UTF-8 JSON):** žádné textové oddělovače ani rozbíjení víceřádkových zpráv.
 - **Pojmenovaní klienti a handshake (`HELLO` / `HELLO_OK`)** s volitelným sdíleným tokenem (`auth_token`).
 - **Async `TcpServer` & `TcpClient` + blokující `SyncTcpClient`** pro klasické ne-async skripty.
 - **Obousměrné `send()`, `broadcast()` a `request()` / reply RPC** podle `frame.id`.
@@ -11,14 +13,14 @@ Lehká Python 3.12+ knihovna (bez externích závislostí) pro **asynchronní i 
 
 ## Instalace do jiného projektu
 
-Přes `uv` (lokální editable balíček):
+Přes `uv`:
 ```bash
-uv add --editable ../TCP_protocol
+uv add git+https://github.com/tartancz/TCP_protocol.git
 ```
 
 Nebo přes `pip`:
 ```bash
-pip install -e /home/tartan/programovani/python/TCP_protocol
+pip install git+https://github.com/tartancz/TCP_protocol.git
 ```
 
 ## Použití
@@ -47,16 +49,33 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-### Async Klient
+### Async Klient (odesílání, příjem i auto-reconnect)
 ```python
 import asyncio
-from tcp_protocol import TcpClient
+from tcp_protocol import FrameType, TcpClient
 
 async def main() -> None:
-    async with TcpClient("127.0.0.1", 8888, name="worker-1", auth_token="tajny-token") as client:
+    client = TcpClient(
+        "127.0.0.1",
+        8888,
+        name="worker-1",
+        auth_token="tajny-token",
+        auto_reconnect=True,
+    )
+
+    @client.on_message
+    async def on_msg(frame) -> None:
+        print(f"Příchozí [{frame.type.value}] od {frame.sender}: {frame.payload}")
+
+    async with client:
         await client.send("Ahoj ze skriptu!\nDalší řádek bez omezení.")
+        await client.send({"ready": True}, frame_type=FrameType.EVENT, meta={"event": "status"})
         reply = await client.request({"action": "ping"})
         print("Odpověď:", reply.payload)
+
+        # Alternativně lze zprávy číst přes `await client.receive()` nebo `async for frame in client:`
+        msg = await client.receive(timeout=5.0)
+        print("Ze fronty:", msg.payload)
 
 asyncio.run(main())
 ```
@@ -88,9 +107,11 @@ with SyncTcpClient.from_env("muj-skript", env_file=".env") as client:
 
 Volitelně lze předat vlastní `prefix="SERVER_"` (např. pro `SERVER_HOST`, `SERVER_PORT`, `SERVER_AUTH_TOKEN`) nebo přepsat jednotlivé parametry argumenty.
 
-## Wire protokol (v1)
+## Wire protokol (v1) — přehled
 
-Každý rámec má hlavičku:
+> Detailní specifikace všech stavů, limitů, RPC korelace, výjimek a příkladů na úrovni bajtů je v **[`PROTOCOL.md`](PROTOCOL.md)**.
+
+Každý rámec má hlavičku (výchozí max. velikost těla **4 MiB**, prázdný rámec o délce `0` je neplatný):
 ```text
 +------------------+------------------------------+
 | 4 B uint32 (!I)  | N B UTF-8 JSON               |
@@ -98,10 +119,23 @@ Každý rámec má hlavičku:
 +------------------+------------------------------+
 ```
 
-Pole JSON objektu:
-- `type`: `"hello" | "hello_ok" | "message" | "event" | "ping" | "pong" | "error"`
-- `payload`: libovolná JSON hodnota (`str`, `dict`, `list`, ...)
-- `sender`, `target`, `id`, `meta`: volitelná metadata a korelační ID pro `request()`
+### Co přijde v `Frame` (jaká data očekávat)
+
+| Pole | Typ | Význam |
+| --- | --- | --- |
+| `type` | `FrameType` (`str`) | `"hello"`, `"hello_ok"`, `"message"`, `"event"`, `"ping"`, `"pong"`, `"error"` |
+| `payload` | libovolný JSON / `None` | Vlastní data (`str` vč. `\n`, `dict`, `list`, `int`/`float`, `bool`, `None`) |
+| `sender` | `str \| None` | Jméno odesílatele (`"server"` nebo jméno klienta) |
+| `target` | `str \| None` | Jméno příjemce (`"server"` nebo jméno klienta) |
+| `id` | `str \| None` | Korelační ID pro `request()` / `reply_to` a `ping` / `pong` |
+| `meta` | `dict[str, Any]` | Metadata (např. `token`, `version`, `code`, vlastní aplikační klíče) |
+
+### Handshake, směrování a chyby
+
+- **Handshake (do `10 s`):** klient musí jako první poslat `hello` s neprázdným jménem (`sender` nebo `payload.name`) a případným tokenem (`meta.token` nebo `payload.token`). Server odpoví `hello_ok` (`{"name": "<jméno>", "version": 1}`). Při `replace_existing=True` (výchozí) nové spojení se stejným jménem nahradí staré.
+- **Keep-alive & RPC:** `ping` automaticky vrací `pong` se stejným `id` (výchozí `heartbeat_interval=30.0 s`). Odpovědi se shodným `id` vyřeší čekající `request()` a neobjeví se v `on_message` / `receive()`.
+- **Chybové kódy serveru (`error` → `meta.code`):** `timeout`, `handshake`, `auth_failed` (klient vyhodí `AuthenticationError`), `invalid_name`, `duplicate_name`, `protocol_error`.
+- **Výjimky v Pythonu:** `ProtocolError` (základ), `ConnectionClosedError`, `FrameTooLargeError`, `HandshakeError`, `AuthenticationError`, `ClientNotFoundError`, `RequestTimeoutError`.
 
 ## Testy
 
