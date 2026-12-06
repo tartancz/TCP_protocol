@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import threading
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping
+from pathlib import Path
 from typing import Any, TypeVar
 
 from tcp_protocol.client import TcpClient
+from tcp_protocol.config import load_env_connection
 from tcp_protocol.protocol import DEFAULT_MAX_FRAME_SIZE, Frame, FrameType
 
 _T = TypeVar("_T")
@@ -41,6 +43,38 @@ class SyncTcpClient:
         )
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
+
+    @classmethod
+    def from_env(
+        cls,
+        name: str,
+        *,
+        prefix: str = "TCP_PROTOCOL_",
+        environ: Mapping[str, str] | None = None,
+        env_file: str | Path | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        auth_token: str | None = None,
+        **kwargs: Any,
+    ) -> SyncTcpClient:
+        """Create a SyncTcpClient configured from {prefix}HOST, {prefix}PORT, {prefix}AUTH_TOKEN."""
+        resolved_host, resolved_port, resolved_token = load_env_connection(
+            prefix=prefix,
+            default_host="127.0.0.1",
+            default_port=8888,
+            environ=environ,
+            env_file=env_file,
+            host=host,
+            port=port,
+            auth_token=auth_token,
+        )
+        return cls(
+            resolved_host,
+            resolved_port,
+            name=name,
+            auth_token=resolved_token,
+            **kwargs,
+        )
 
     @property
     def is_connected(self) -> bool:

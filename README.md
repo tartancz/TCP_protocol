@@ -71,6 +71,23 @@ with SyncTcpClient("127.0.0.1", 8888, name="sync-worker", auth_token="tajny-toke
     print("Od serveru:", msg.payload)
 ```
 
+## Konfigurace přes `.env` / proměnné prostředí
+
+`TcpServer`, `TcpClient` i `SyncTcpClient` mají metodu `.from_env(...)`, která načítá:
+- `TCP_PROTOCOL_HOST` (výchozí `"0.0.0.0"` pro server, `"127.0.0.1"` pro klienta)
+- `TCP_PROTOCOL_PORT` (výchozí `8888`)
+- `TCP_PROTOCOL_AUTH_TOKEN` (volitelné heslo / token)
+
+```python
+from tcp_protocol import SyncTcpClient, TcpServer
+
+server = TcpServer.from_env(env_file=".env")
+with SyncTcpClient.from_env("muj-skript", env_file=".env") as client:
+    client.send("Ahoj z .env konfigurace")
+```
+
+Volitelně lze předat vlastní `prefix="SERVER_"` (např. pro `SERVER_HOST`, `SERVER_PORT`, `SERVER_AUTH_TOKEN`) nebo přepsat jednotlivé parametry argumenty.
+
 ## Wire protokol (v1)
 
 Každý rámec má hlavičku:

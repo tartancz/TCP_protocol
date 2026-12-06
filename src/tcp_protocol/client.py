@@ -6,8 +6,11 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from pathlib import Path
 from typing import Any
+
+from tcp_protocol.config import load_env_connection
 
 from tcp_protocol.exceptions import (
     AuthenticationError,
@@ -80,6 +83,38 @@ class TcpClient:
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._closing = False
         self._connected = False
+
+    @classmethod
+    def from_env(
+        cls,
+        name: str,
+        *,
+        prefix: str = "TCP_PROTOCOL_",
+        environ: Mapping[str, str] | None = None,
+        env_file: str | Path | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        auth_token: str | None = None,
+        **kwargs: Any,
+    ) -> TcpClient:
+        """Create a TcpClient configured from {prefix}HOST, {prefix}PORT, {prefix}AUTH_TOKEN."""
+        resolved_host, resolved_port, resolved_token = load_env_connection(
+            prefix=prefix,
+            default_host="127.0.0.1",
+            default_port=8888,
+            environ=environ,
+            env_file=env_file,
+            host=host,
+            port=port,
+            auth_token=auth_token,
+        )
+        return cls(
+            resolved_host,
+            resolved_port,
+            name=name,
+            auth_token=resolved_token,
+            **kwargs,
+        )
 
     def on_connect(self, func: ClientConnectHandler) -> ClientConnectHandler:
         self._on_connect = func
