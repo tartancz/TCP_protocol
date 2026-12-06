@@ -164,7 +164,8 @@ Pokud se klient připojuje k Discord bridge (`discordStarter`), může využít 
            meta={"event": "register_commands"},
        )
    ```
-   Díky `args` funguje kontextové našeptávání parametrů i za napsaným příkazem, při chybějícím povinném argumentu se v Discordu otevře formulář (Modal) a `/server help <client>` zobrazí kompletní nápovědu.
+   - V Discordu funguje `/server send <client> <message> [args]` pohodlně přes **Tab** (výběr příkazu v `message` → Tab → našeptávání parametrů v `args`), při chybějícím povinném argumentu se otevře formulář (Modal) a `/server help <client>` vypíše kompletní nápovědu.
+   - Server klientovi následně doručí rámec `message` s jedním složeným CLI řetězcem v `payload` (např. `"export 2026-12-06 csv -d"`, na straně klienta parsuj např. přes `shlex.split`). Doporučení: používej krátké strojové `value` bez mezer, `label` vynech nebo drž krátké a popis dávej do `description`.
 2. **Lidsky čitelný konzolový výstup na Discord:**
    Textové zprávy (`str`) i strukturovaná data (`dict`/`list`) bridge standardně vykresluje v neproporcionálním konzolovém bloku (```` ```text ```` s automatickou detekcí barev ```` ```ansi ````, u `dict`/`list` jako přehledné `klíč: hodnota` místo surového JSONu). Volitelně lze formát určit přes `meta={"format": "console" | "ansi" | "markdown" | "json"}`.
 

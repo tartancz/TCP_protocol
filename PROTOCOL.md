@@ -342,7 +342,7 @@ Konkrétní seznam podporovaných hodnot `meta["event"]` a formát jejich `paylo
 
 ### Registrace dostupných příkazů klienta (`register_commands` — autocomplete v Discordu)
 
-Klient může po úspěšném handshaku zaregistrovat své dostupné příkazy / předdefinované zprávy pro Discord autocomplete u příkazu `/server send client:<klient> message:<zpráva>`.
+Klient může po úspěšném handshaku zaregistrovat své dostupné příkazy / předdefinované zprávy pro Discord autocomplete u příkazu `/server send client:<klient> message:<příkaz_nebo_zpráva> [args:<parametry>]`.
 
 - **Typ rámce:** `FrameType.EVENT` (`"type": "event"`)
 - **Identifikace události:** `meta["event"]` nastavené na `"register_commands"` (případně aliasy `"commands"` nebo `"options"`). Pokud `meta["event"]` chybí, server akceptuje i `payload["event"]` se stejnou hodnotou.
@@ -374,9 +374,23 @@ Klient může po úspěšném handshaku zaregistrovat své dostupné příkazy /
   - `description` *(volitelný řetězec)* — popis parametru zobrazovaný v autocomplete, v modalu i v `/server help`.
 
 **Co registrace `args` v Discordu aktivuje:**
-1. **Kontextový autocomplete v `/server send`:** i po napsání názvu příkazu a mezery (např. `export ` nebo `export 2026-12-06 `) bridge napovídá další chybějící poziční argumenty (včetně `choices`, `date` návrhů, `default` a označení `povinné`/`volitelné`) i dosud nepoužité přepínače (`-d`, `--limit`).
-2. **Interaktivní formulář (Discord Modal):** pokud uživatel odešle příkaz bez některého povinného argumentu (např. vybere jen `export`), Discord automaticky otevře formulář s jasně označenými povinnými a volitelnými poli (max. **5** polí podle limitu Discordu; případné dříve napsané argumenty nebo flagy zůstanou zachovány).
+1. **Pohodlný Tab workflow a kontextový autocomplete v `/server send`:**
+   - Příkaz má signaturu `/server send client:<klient> message:<příkaz_nebo_zpráva> [args:<parametry>]`.
+   - Nejpohodlnější ovládání v Discordu přes klávesu **Tab**: vybereš `client` → **Tab** → vybereš příkaz v `message` (`Choice.value`, např. `"export"`) → **Tab** → v poli `args` se průběžně napovídají další zbývající poziční argumenty (včetně `choices`, `date` návrhů, `default` a označení `povinné`/`volitelné`) i dosud nepoužité přepínače (`-d`, `--limit`).
+   - Pro zpětnou kompatibilitu lze vše napsat i do samotného `message` (např. `export 2026-12-06`); pokud by v takovém případě Discord vložil viditelný popisek `Choice.name`, server jej před zpracováním automaticky znormalizuje zpět na `opt.value`.
+2. **Interaktivní formulář (Discord Modal):** pokud uživatel odešle příkaz bez některého povinného argumentu (např. vybere jen `export`, nebo zadá jen přepínač `args: "-d"`), Discord automaticky otevře formulář s jasně označenými povinnými a volitelnými poli (max. **5** polí podle limitu Discordu; případné dříve zadané argumenty nebo flagy zůstanou zachovány).
 3. **`/server help <client> [command]`:** vypíše kompletní konzolovou nápovědu všech příkazů klienta včetně typů, výchozích hodnot, možností a rozlišení `<povinný>` vs. `[volitelný]` bez 100znakového limitu autocomplete.
+
+**Drátový formát příchozího příkazu ze serveru klientovi:**
+Server **neposílá** klientovi rozparsovaný JSON objekt s argumenty — z polí `message` a `args` (případně z Discord Modalu) vždy sestaví jeden **CLI řetězec (`str`)** a pošle jej jako `payload` běžného rámce `type: "message"` (hodnoty obsahující mezery nebo uvozovky jsou automaticky obaleny do dvojitých uvozovek `"..."`):
+```json
+{"type":"message","payload":"export 2026-12-06 csv -d --limit 50","sender":"server","target":"worker-1"}
+```
+Na straně klienta je proto vhodné příchozí `frame.payload` rozdělit standardním shellovým parserem (v Pythonu např. `shlex.split(frame.payload)` + `argparse`, v jiných jazycích ekvivalentním CLI/argv parserem).
+
+**Doporučení pro `value` a `label`:**
+- Používej krátké strojové `value` bez mezer (např. `"logs"`, `"export"`, `"restart"`).
+- Pole `label` raději vynech nebo jej drž velmi krátké; podrobnější vysvětlení napiš do `description` — Discord autocomplete automaticky vykresluje syntaxi `<povinný> [volitelný]` a celý zobrazovaný název `Choice.name` ořezává na **100 znaků**.
 
 **Drátový JSON příklad:**
 ```json
