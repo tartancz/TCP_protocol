@@ -338,7 +338,117 @@ Pokud v projektu potřebuješ odlišit speciální řídicí akce od běžných 
 {"type":"event","payload":{"status":"ready","items":["a","b"]},"sender":"worker-1","target":"server","meta":{"event":"status_update"}}
 ```
 
-Konkrétní seznam podporovaných hodnot `meta["event"]` a formát jejich `payload` je vždy součástí dokumentace cílové aplikace.
+Konkrétní seznam podporovaných hodnot `meta["event"]` a formát jejich `payload` je vždy součástí dokumentace cílové aplikace. Níže jsou popsány konvence používané v Discord bridge (`discordStarter`), které slouží jako referenční aplikační kontrakt pro připojené klienty.
+
+### Registrace dostupných příkazů klienta (`register_commands` — autocomplete v Discordu)
+
+Klient může po úspěšném handshaku zaregistrovat své dostupné příkazy / předdefinované zprávy pro Discord autocomplete u příkazu `/server send client:<klient> message:<zpráva>`.
+
+- **Typ rámce:** `FrameType.EVENT` (`"type": "event"`)
+- **Identifikace události:** `meta["event"]` nastavené na `"register_commands"` (případně aliasy `"commands"` nebo `"options"`). Pokud `meta["event"]` chybí, server akceptuje i `payload["event"]` se stejnou hodnotou.
+- **Formát `payload`:**
+  - přímo seznam položek `[...]`, nebo
+  - JSON objekt s polem pod klíčem `"commands"`, `"options"` nebo `"messages"`.
+- **Formát jednotlivých položek v seznamu:**
+  - prostý neprázdný řetězec — např. `"status"` (použije se jako hodnota i zobrazený popisek),
+  - objekt `{"value": "<hodnota>", "label": "<název>", "description": "<popis>"}`:
+    - `value` *(povinný, neprázdný řetězec)* — přesný text, který se pošle klientovi po výběru v Discordu,
+    - `label` nebo `name` *(volitelný řetězec)* — zkrácený popisek v nabídce,
+    - `description` *(volitelný řetězec)* — doplňkový popis; výsledný text v Discordu je `"<label> — <description>"` (nebo `"<value> — <description>"`, pokud `label` chybí).
+
+**Drátový JSON příklad:**
+```json
+{
+  "type": "event",
+  "sender": "worker-1",
+  "target": "server",
+  "meta": {"event": "register_commands"},
+  "payload": [
+    "status",
+    {"value": "restart", "label": "Restart", "description": "Restartuje službu"},
+    {"value": "reload", "description": "Znovu načte konfiguraci"}
+  ]
+}
+```
+
+**Příklad v Pythonu (`TcpClient` s `auto_reconnect=True` i `SyncTcpClient`):**
+```python
+from tcp_protocol import FrameType, TcpClient
+
+COMMANDS = [
+    "status",
+    {"value": "restart", "label": "Restart", "description": "Restartuje službu"},
+    {"value": "reload", "description": "Znovu načte konfiguraci"},
+]
+
+client = TcpClient("127.0.0.1", 8888, name="worker-1", auto_reconnect=True)
+
+@client.on_connect
+async def register() -> None:
+    await client.send(
+        COMMANDS,
+        frame_type=FrameType.EVENT,
+        meta={"event": "register_commands"},
+    )
+```
+
+**Životní cyklus a limity Discordu:**
+- Tento řídicí rámec bridge zpracuje interně a **neposílá** jej jako zprávu do Discord kanálu.
+- Každá nová registrace **přepíše** předchozí seznam příkazů daného klienta; odesláním prázdného seznamu `[]` klient nabídku vymaže.
+- Možnosti platí pouze pro aktuální TCP relaci — při odpojení nebo nahrazení spojení se vymažou (při `auto_reconnect=True` je proto registruj v callbacku `on_connect`).
+- Duplicitní položky (se stejným `value`) a položky s prázdným `value` se ignorují.
+- Limity Discord autocomplete: zobrazí se nejvýše **25** návrhů, položky s `value` delším než **100 znaků** se v nabídce přeskočí a popisek delší než 100 znaků se zkrátí (`…`). Uživatel může v Discordu i nadále napsat libovolnou vlastní zprávu mimo nabídku.
+
+### Lidsky čitelný konzolový výstup pro Discord (`message` / `event` / `error`)
+
+Aby výstup klienta v Discord kanálu vypadal přehledně jako v terminálové konzoli a ne jako surový strojový JSON, formátuje bridge příchozí rámce následovně:
+
+- **Výchozí konzolové vykreslení:**
+  - `str` → odešle se v neproporcionálním konzolovém bloku ```` ```text ```` (pokud text obsahuje ANSI escape sekvence `\x1b[`, automaticky se použije ```` ```ansi ```` pro barevné zvýraznění v Discordu). Pokud je řetězec už obalen v jediném markdown code blocku (```` ```...``` ````), bridge jej znovu nezabaluje.
+  - `dict` / `list` → vykreslí se do ```` ```text ```` bloku v lidsky čitelném konzolovém rozložení (`klíč: hodnota` a položky seznamu `- položka` s odsazením vnořených struktur) místo surového JSONu.
+  - `FrameType.ERROR` (`"type": "error"`) → doplní prefix `[ERROR]` (případně `[ERROR: <meta.code>]`).
+  - `None` nebo prázdný řetězec `""` → do Discordu se neposílá.
+  - Dlouhý výstup přesahující limit jedné Discord zprávy se automaticky rozdělí do více uzavřených code blocků, aby se nerozbilo formátování.
+- **Volitelné řízení formátu přes `meta["format"]`:**
+  - `"console"` nebo `"text"` *(výchozí)* — konzolový blok ```` ```text ````,
+  - `"ansi"` — konzolový blok ```` ```ansi ```` s podporou ANSI barev,
+  - `"markdown"` nebo `"raw"` — odešle text přímo jako běžný Discord Markdown bez code blocku,
+  - `"json"` — vynutí původní formátovaný ```` ```json ```` blok.
+
+**Doporučení pro autory klientů:**
+Pro stavové výpisy, logy nebo výstupy příkazů posílej buď čistý lidsky čitelný konzolový text (klidně víceřádkový nebo s ANSI barvami), nebo čistou datovou strukturu (`dict`/`list`), kterou bridge sám naformátuje jako čitelný konzolový výstup.
+
+**Drátový JSON příklad (konzolový výstup s ANSI barvami):**
+```json
+{
+  "type": "message",
+  "sender": "worker-1",
+  "target": "server",
+  "payload": "\u001b[32m[OK]\u001b[0m Služba běží (uptime: 2h 14m)\nPoslední záloha: před 5 min",
+  "meta": {"format": "ansi"}
+}
+```
+
+**Příklad v Pythonu:**
+```python
+from tcp_protocol import FrameType, SyncTcpClient
+
+with SyncTcpClient("127.0.0.1", 8888, name="worker-1") as client:
+    # Lidsky čitelný konzolový výstup (automaticky v ```text```)
+    client.send("Build dokončen\nArtefakt: dist/app.tar.gz\nČas: 14.2 s")
+
+    # Barevný terminálový výstup (automaticky v ```ansi```)
+    client.send("\x1b[32m[OK]\x1b[0m Služba běží\n\x1b[33m[WARN]\x1b[0m Fronta: 12 úloh")
+
+    # Strukturovaný dict se v Discordu vykreslí jako přehledný konzolový seznam
+    client.send({"stav": "běží", "hráči": 3, "mapa": "nauvis"})
+
+    # Vynucený surový JSON (když je potřeba strojový výpis)
+    client.send({"raw": [1, 2, 3]}, meta={"format": "json"})
+
+    # Chybové hlášení (v Discordu jako [ERROR: disk_full] ...)
+    client.send("Nedostatek místa na disku", frame_type=FrameType.ERROR, meta={"code": "disk_full"})
+```
 
 ### Checklist pro implementaci kompatibilního klienta mimo Python
 

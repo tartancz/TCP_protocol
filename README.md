@@ -137,6 +137,28 @@ Každý rámec má hlavičku (výchozí max. velikost těla **4 MiB**, prázdný
 - **Chybové kódy serveru (`error` → `meta.code`):** `timeout`, `handshake`, `auth_failed` (klient vyhodí `AuthenticationError`), `invalid_name`, `duplicate_name`, `protocol_error`.
 - **Výjimky v Pythonu:** `ProtocolError` (základ), `ConnectionClosedError`, `FrameTooLargeError`, `HandshakeError`, `AuthenticationError`, `ClientNotFoundError`, `RequestTimeoutError`.
 
+## Aplikační konvence pro Discord bridge (`discordStarter`)
+
+Pokud se klient připojuje k Discord bridge (`discordStarter`), může využít dvě aplikační konvence (podrobně popsány v [`PROTOCOL.md`](PROTOCOL.md#10-aplika%C4%8Dn%C3%AD-konvence-a-implementace-klienta-v-jin%C3%A9m-jazyce)):
+
+1. **Registrace dostupných příkazů pro `/server send <client> <message>` (autocomplete):**
+   Po připojení (a případně v `@client.on_connect` při `auto_reconnect=True`) odešli `FrameType.EVENT` s `meta={"event": "register_commands"}` a seznamem položek (`str` nebo `{"value", "label", "description"}`):
+   ```python
+   from tcp_protocol import FrameType, SyncTcpClient
+
+   with SyncTcpClient("127.0.0.1", 8888, name="worker-1") as client:
+       client.send(
+           [
+               "status",
+               {"value": "restart", "label": "Restart", "description": "Restartuje službu"},
+           ],
+           frame_type=FrameType.EVENT,
+           meta={"event": "register_commands"},
+       )
+   ```
+2. **Lidsky čitelný konzolový výstup na Discord:**
+   Textové zprávy (`str`) i strukturovaná data (`dict`/`list`) bridge standardně vykresluje v neproporcionálním konzolovém bloku (```` ```text ```` s automatickou detekcí barev ```` ```ansi ````, u `dict`/`list` jako přehledné `klíč: hodnota` místo surového JSONu). Volitelně lze formát určit přes `meta={"format": "console" | "ansi" | "markdown" | "json"}`.
+
 ## Testy
 
 ```bash
