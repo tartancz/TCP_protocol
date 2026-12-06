@@ -141,8 +141,8 @@ Každý rámec má hlavičku (výchozí max. velikost těla **4 MiB**, prázdný
 
 Pokud se klient připojuje k Discord bridge (`discordStarter`), může využít dvě aplikační konvence (podrobně popsány v [`PROTOCOL.md`](PROTOCOL.md#10-aplika%C4%8Dn%C3%AD-konvence-a-implementace-klienta-v-jin%C3%A9m-jazyce)):
 
-1. **Registrace dostupných příkazů pro `/server send <client> <message>` (autocomplete):**
-   Po připojení (a případně v `@client.on_connect` při `auto_reconnect=True`) odešli `FrameType.EVENT` s `meta={"event": "register_commands"}` a seznamem položek (`str` nebo `{"value", "label", "description"}`):
+1. **Registrace dostupných příkazů a argumentů pro `/server send` i `/server help`:**
+   Po připojení (a případně v `@client.on_connect` při `auto_reconnect=True`) odešli `FrameType.EVENT` s `meta={"event": "register_commands"}` a seznamem položek (`str` nebo `{"value", "label", "description", "args"}`):
    ```python
    from tcp_protocol import FrameType, SyncTcpClient
 
@@ -150,12 +150,21 @@ Pokud se klient připojuje k Discord bridge (`discordStarter`), může využít 
        client.send(
            [
                "status",
-               {"value": "restart", "label": "Restart", "description": "Restartuje službu"},
+               {
+                   "value": "export",
+                   "description": "Exportuje report",
+                   "args": [
+                       {"name": "date", "type": "date", "required": True, "description": "Datum"},
+                       {"name": "format", "required": False, "choices": ["csv", "json"], "default": "csv"},
+                       {"flag": "-d", "type": "flag", "description": "Dry run"},
+                   ],
+               },
            ],
            frame_type=FrameType.EVENT,
            meta={"event": "register_commands"},
        )
    ```
+   Díky `args` funguje kontextové našeptávání parametrů i za napsaným příkazem, při chybějícím povinném argumentu se v Discordu otevře formulář (Modal) a `/server help <client>` zobrazí kompletní nápovědu.
 2. **Lidsky čitelný konzolový výstup na Discord:**
    Textové zprávy (`str`) i strukturovaná data (`dict`/`list`) bridge standardně vykresluje v neproporcionálním konzolovém bloku (```` ```text ```` s automatickou detekcí barev ```` ```ansi ````, u `dict`/`list` jako přehledné `klíč: hodnota` místo surového JSONu). Volitelně lze formát určit přes `meta={"format": "console" | "ansi" | "markdown" | "json"}`.
 

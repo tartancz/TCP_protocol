@@ -351,10 +351,32 @@ Klient může po úspěšném handshaku zaregistrovat své dostupné příkazy /
   - JSON objekt s polem pod klíčem `"commands"`, `"options"` nebo `"messages"`.
 - **Formát jednotlivých položek v seznamu:**
   - prostý neprázdný řetězec — např. `"status"` (použije se jako hodnota i zobrazený popisek),
-  - objekt `{"value": "<hodnota>", "label": "<název>", "description": "<popis>"}`:
-    - `value` *(povinný, neprázdný řetězec)* — přesný text, který se pošle klientovi po výběru v Discordu,
+  - objekt `{"value": "<hodnota>", "label": "<název>", "description": "<popis>", "args": [...]}`:
+    - `value` *(povinný, neprázdný řetězec)* — název / základ příkazu, který se pošle klientovi,
     - `label` nebo `name` *(volitelný řetězec)* — zkrácený popisek v nabídce,
-    - `description` *(volitelný řetězec)* — doplňkový popis; výsledný text v Discordu je `"<label> — <description>"` (nebo `"<value> — <description>"`, pokud `label` chybí).
+    - `description` *(volitelný řetězec)* — doplňkový popis příkazu,
+    - `args` *(volitelné pole; aliasy `"arguments"`, `"params"`)* — strukturovaný seznam povinných i volitelných argumentů nebo CLI přepínačů příkazu.
+
+**Schéma položek v `args`:**
+- **Zkrácený zápis řetězcem:**
+  - `"<datum>"` nebo `"datum"` → povinný poziční argument,
+  - `"[poznamka]"` → volitelný poziční argument,
+  - `"[-d]"` nebo `"-d"` / `"--dry-run"` → volitelný boolean přepínač (`type: "flag"`, `takes_value: false`).
+- **Plný objekt argumentu:**
+  - `name` *(povinný, pokud není zadán `flag`)* — název parametru,
+  - `flag` *(volitelný řetězec, např. `"-d"` nebo `"--limit"`)* — přepínač místo pozičního argumentu (pokud `name` začíná `"-"`, bere se jako `flag` automaticky),
+  - `required` *(volitelný `bool`)* — zda je parametr povinný (výchozí: `true` pro poziční argumenty, `false` pro `flag`),
+  - `type` *(volitelný `string`)* — `"string"` *(výchozí)*, `"date"` (`YYYY-MM-DD`, v autocomplete automaticky nabízí dnešní a včerejší datum), `"datetime"` (`YYYY-MM-DD HH:MM`), `"int"`, `"float"`, `"bool"` (`true` / `false`), `"flag"`,
+  - `takes_value` *(volitelný `bool`)* — u přepínače určuje, zda přijímá hodnotu (např. `--limit 50` vs. samotné `-d`; výchozí `false` při `type: "flag"`, jinak `true`),
+  - `choices` *(volitelné pole hodnot)* — předvyplněné povolené volby do autocomplete,
+  - `default` *(volitelný skalár)* — výchozí hodnota (předvyplní se v modalu a zobrazí v `/server help`),
+  - `placeholder` *(volitelný řetězec)* — vlastní nápovědný text ve vstupním poli modalu,
+  - `description` *(volitelný řetězec)* — popis parametru zobrazovaný v autocomplete, v modalu i v `/server help`.
+
+**Co registrace `args` v Discordu aktivuje:**
+1. **Kontextový autocomplete v `/server send`:** i po napsání názvu příkazu a mezery (např. `export ` nebo `export 2026-12-06 `) bridge napovídá další chybějící poziční argumenty (včetně `choices`, `date` návrhů, `default` a označení `povinné`/`volitelné`) i dosud nepoužité přepínače (`-d`, `--limit`).
+2. **Interaktivní formulář (Discord Modal):** pokud uživatel odešle příkaz bez některého povinného argumentu (např. vybere jen `export`), Discord automaticky otevře formulář s jasně označenými povinnými a volitelnými poli (max. **5** polí podle limitu Discordu; případné dříve napsané argumenty nebo flagy zůstanou zachovány).
+3. **`/server help <client> [command]`:** vypíše kompletní konzolovou nápovědu všech příkazů klienta včetně typů, výchozích hodnot, možností a rozlišení `<povinný>` vs. `[volitelný]` bez 100znakového limitu autocomplete.
 
 **Drátový JSON příklad:**
 ```json
@@ -366,7 +388,16 @@ Klient může po úspěšném handshaku zaregistrovat své dostupné příkazy /
   "payload": [
     "status",
     {"value": "restart", "label": "Restart", "description": "Restartuje službu"},
-    {"value": "reload", "description": "Znovu načte konfiguraci"}
+    {
+      "value": "export",
+      "description": "Exportuje denní report",
+      "args": [
+        {"name": "date", "type": "date", "required": true, "description": "Datum reportu"},
+        {"name": "format", "required": false, "choices": ["csv", "json"], "default": "csv", "description": "Výstupní formát"},
+        {"flag": "-d", "type": "flag", "description": "Pouze zkušební běh"},
+        {"flag": "--limit", "type": "int", "takes_value": true, "required": false, "description": "Max. počet řádků"}
+      ]
+    }
   ]
 }
 ```
@@ -378,7 +409,16 @@ from tcp_protocol import FrameType, TcpClient
 COMMANDS = [
     "status",
     {"value": "restart", "label": "Restart", "description": "Restartuje službu"},
-    {"value": "reload", "description": "Znovu načte konfiguraci"},
+    {
+        "value": "export",
+        "description": "Exportuje denní report",
+        "args": [
+            {"name": "date", "type": "date", "required": True, "description": "Datum reportu"},
+            {"name": "format", "required": False, "choices": ["csv", "json"], "default": "csv"},
+            {"flag": "-d", "type": "flag", "description": "Dry run"},
+            {"flag": "--limit", "type": "int", "takes_value": True, "required": False},
+        ],
+    },
 ]
 
 client = TcpClient("127.0.0.1", 8888, name="worker-1", auto_reconnect=True)
